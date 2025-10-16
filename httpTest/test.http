@@ -1,18 +1,81 @@
-###
+### 測試1：匿名訪問 - sayHello
+# 預期結果：HTTP 200 OK（/sayHello 未被權限攔截），回應 JSON: {"message":"Hello World"}
 GET http://localhost:8080/casbinTest/HelloController/sayHello
 content-type: application/json
 
 
-###
+
+### 測試2：匿名訪問 - api_001
+# 預期結果：HTTP 200 OK（guest 對 /HelloController/api_001 有讀取權限），回應 JSON: {"message":"API 001"}
 GET http://localhost:8080/casbinTest/HelloController/api_001
 content-type: application/json
 
 
-###
+
+### 測試3：匿名訪問 - api_002
+# 預期結果：HTTP 403 Forbidden（guest 無權限存取 /HelloController/api_002），回應 JSON: {"error":"權限不足","message":"您沒有權限訪問此資源"}
 GET http://localhost:8080/casbinTest/HelloController/api_002
 content-type: application/json
 
 
-###
+
+### 測試4：匿名訪問 - api_003
+# 預期結果：HTTP 403 Forbidden（未授權），回應 JSON: {"error":"權限不足","message":"您沒有權限訪問此資源"}
 GET http://localhost:8080/casbinTest/HelloController/api_003
 content-type: application/json
+
+
+
+### 測試5：api_001 - 使用者 alice
+# 預期結果：HTTP 200 OK（alice 屬於 admin，對 api_001 有權限），回應 JSON: {"message":"API 001"}
+GET http://localhost:8080/casbinTest/HelloController/api_001
+content-type: application/json
+user: alice
+
+
+
+### 測試6：api_002 - 使用者 alice
+# 預期結果：HTTP 200 OK（alice 為 admin，可存取 api_002），回應 JSON: {"message":"API 002"}
+GET http://localhost:8080/casbinTest/HelloController/api_002
+content-type: application/json
+user: alice
+
+
+
+### 測試7：api_002 - 使用者 bob
+# 預期結果：HTTP 200 OK（bob 屬於 user，對 api_002 有權限），回應 JSON: {"message":"API 002"}
+GET http://localhost:8080/casbinTest/HelloController/api_002
+content-type: application/json
+user: bob
+
+
+
+### 測試8：api_002 - 使用者 charlie
+# 預期結果：HTTP 403 Forbidden（charlie 為 guest，無權限存取 api_002），回應 JSON: {"error":"權限不足","message":"您沒有權限訪問此資源"}
+GET http://localhost:8080/casbinTest/HelloController/api_002
+content-type: application/json
+user: charlie
+
+
+
+### 測試9：api_003 - 使用者 alice
+# 預期結果：HTTP 200 OK（alice 為 admin，可存取 api_003），回應 JSON: {"message":"API 003"}
+GET http://localhost:8080/casbinTest/HelloController/api_003
+content-type: application/json
+user: alice
+
+
+
+### 測試10：api_003 - 使用者 bob
+# 預期結果：HTTP 403 Forbidden（bob 為 user，無權限存取 api_003），回應 JSON: {"error":"權限不足","message":"您沒有權限訪問此資源"}
+GET http://localhost:8080/casbinTest/HelloController/api_003
+content-type: application/json
+user: bob
+
+
+
+### 測試11：api_003 - 使用者 charlie
+# 預期結果：HTTP 403 Forbidden（charlie 為 guest，無權限存取 api_003），回應 JSON: {"error":"權限不足","message":"您沒有權限訪問此資源"}
+GET http://localhost:8080/casbinTest/HelloController/api_003
+content-type: application/json
+user: charlie

@@ -1,0 +1,10 @@
+p, admin, /HelloController/api_001, GET
+p, admin, /HelloController/api_002, GET
+p, admin, /HelloController/api_003, GET
+p, user, /HelloController/api_001, GET
+p, user, /HelloController/api_002, GET
+p, guest, /HelloController/api_001, GET
+
+g, alice, admin
+g, bob, user
+g, charlie, guest

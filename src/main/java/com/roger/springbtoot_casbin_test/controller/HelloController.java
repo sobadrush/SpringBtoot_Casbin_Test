@@ -14,7 +14,6 @@ public class HelloController {
 
     @GetMapping(path = "/sayHello", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> hello() {
-        // use ResponseEntity to return a response with status code 200 and body json "Hello World"
         return ResponseEntity.ok(Map.of("message", "Hello World"));
     }
 
