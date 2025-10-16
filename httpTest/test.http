@@ -1,0 +1,18 @@
+###
+GET http://localhost:8080/casbinTest/HelloController/sayHello
+content-type: application/json
+
+
+###
+GET http://localhost:8080/casbinTest/HelloController/api_001
+content-type: application/json
+
+
+###
+GET http://localhost:8080/casbinTest/HelloController/api_002
+content-type: application/json
+
+
+###
+GET http://localhost:8080/casbinTest/HelloController/api_003
+content-type: application/json
