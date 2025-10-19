@@ -21,7 +21,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 // 攔截需要權限控管的 API（攔截器路徑不需要包含 context-path）
                 .addPathPatterns("/HelloController/api_001")
                 .addPathPatterns("/HelloController/api_002")
-                .addPathPatterns("/HelloController/api_003");
+                .addPathPatterns("/HelloController/api_003")
+                .excludePathPatterns("/webhook/permission-changed"); // 明確排除 webhook 路徑
                 // sayHello 不需要權限控管，所以不加入攔截
     }
 }
