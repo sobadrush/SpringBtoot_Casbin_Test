@@ -1,0 +1,154 @@
+### =====================================================
+### Casdoor Webhook 測試範例
+### 說明：測試各種權限變更場景
+### =====================================================
+
+@baseUrl = http://localhost:8080/casbinTest
+@apiKey = aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789
+
+### 1. 新增角色（包含權限）
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "add-role",
+  "operationType": "add",
+  "roleName": "viewer",
+  "permissions": [
+    {"resource": "/HelloController/api_001", "action": "GET"}
+  ]
+}
+
+### 2. 更新角色（替換全部權限）
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "update-role",
+  "operationType": "update",
+  "roleName": "user",
+  "permissions": [
+    {"resource": "/HelloController/api_001", "action": "GET"},
+    {"resource": "/HelloController/api_002", "action": "GET"},
+    {"resource": "/HelloController/api_003", "action": "GET"}
+  ]
+}
+
+### 3. 刪除角色
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "delete-role",
+  "operationType": "delete",
+  "roleName": "viewer"
+}
+
+### 4. 新增單個權限到角色
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "add-permission",
+  "roleName": "user",
+  "resource": "/HelloController/api_003",
+  "method": "GET"
+}
+
+### 5. 刪除單個權限
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "delete-permission",
+  "roleName": "user",
+  "resource": "/HelloController/api_003",
+  "method": "GET"
+}
+
+### 6. 為使用者新增角色
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "add-user-role",
+  "userId": "david",
+  "roleName": "admin"
+}
+
+### 7. 移除使用者角色
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "remove-user-role",
+  "userId": "david",
+  "roleName": "admin"
+}
+
+### 8. 驗證權限已更新 - 測試新增的角色
+GET {{baseUrl}}/HelloController/api_003
+user: david
+
+### =====================================================
+### 流程測試
+### =====================================================
+
+### 步驟 1: 新增 viewer 角色，只允許訪問 api_001
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "add-role",
+  "operationType": "add",
+  "roleName": "viewer",
+  "permissions": [
+    {"resource": "/HelloController/api_001", "action": "GET"}
+  ]
+}
+
+### 步驟 2: 為 eve 分配 viewer 角色
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "add-user-role",
+  "userId": "eve",
+  "roleName": "viewer"
+}
+
+### 步驟 3: eve 訪問 api_001（應成功）
+GET {{baseUrl}}/HelloController/api_001
+user: eve
+
+### 步驟 4: eve 訪問 api_002（應失敗）
+GET {{baseUrl}}/HelloController/api_002
+user: eve
+
+### 步驟 5: 更新 viewer 角色，添加 api_002
+POST {{baseUrl}}/webhook/permission-changed
+x-api-key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "action": "update-role",
+  "operationType": "update",
+  "roleName": "viewer",
+  "permissions": [
+    {"resource": "/HelloController/api_001", "action": "GET"},
+    {"resource": "/HelloController/api_002", "action": "GET"}
+  ]
+}
+
+### 步驟 6: eve 再次訪問 api_002（現在應成功）
+GET {{baseUrl}}/HelloController/api_002
+user: eve
