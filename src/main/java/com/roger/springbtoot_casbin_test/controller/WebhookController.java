@@ -1,5 +1,8 @@
 package com.roger.springbtoot_casbin_test.controller;
 
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import com.roger.springbtoot_casbin_test.service.CasdoorApiClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.casbin.jcasbin.main.Enforcer;
@@ -11,10 +14,20 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
  * Webhook 接收器，用於處理來自 Casdoor 的通知
+ * 
+ * 工作流程：
+ * 1. 接收 Casdoor webhook 事件（role add/update/delete 等）
+ * 2. 從 webhook payload 中提取組織名稱和角色名稱
+ * 3. 調用 Casdoor API 獲取該角色的完整權限信息
+ * 4. 根據權限信息更新 Casbin enforcer
+ * 5. 將變更保存到 policy.csv
  */
 @Slf4j
 @RestController
@@ -23,6 +36,10 @@ import java.util.Map;
 public class WebhookController {
 
     private final Enforcer enforcer;
+    private final CasdoorApiClient casdoorApiClient;
+    private static final Gson GSON = new Gson();
+    private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() { }.getType();
+    private static final Type LIST_OF_MAP_TYPE = new TypeToken<List<Map<String, Object>>>() { }.getType();
 
     /**
      * 接收 Casdoor 權限變更的通知
@@ -54,27 +71,28 @@ public class WebhookController {
         }
 
         try {
-            String action = payload.getOrDefault("action", "").toString();
-            String operationType = payload.getOrDefault("operationType", "").toString();
+            Map<String, Object> normalizedPayload = normalizePayload(payload);
+            String action = getString(normalizedPayload, "action");
+            String operationType = getString(normalizedPayload, "operationType");
             
             log.info("Casdoor webhook - action: {}, operationType: {}, payload: {}", 
-                    action, operationType, payload);
+                    action, operationType, normalizedPayload);
 
             // 根據操作類型進行不同的處理
             if ("add-role".equalsIgnoreCase(action) || "add".equalsIgnoreCase(operationType)) {
-                handleAddRole(payload);
+                handleAddRole(normalizedPayload);
             } else if ("update-role".equalsIgnoreCase(action) || "update".equalsIgnoreCase(operationType)) {
-                handleUpdateRole(payload);
+                handleUpdateRole(normalizedPayload);
             } else if ("delete-role".equalsIgnoreCase(action) || "delete".equalsIgnoreCase(operationType)) {
-                handleDeleteRole(payload);
+                handleDeleteRole(normalizedPayload);
             } else if ("add-permission".equalsIgnoreCase(action)) {
-                handleAddPermission(payload);
+                handleAddPermission(normalizedPayload);
             } else if ("delete-permission".equalsIgnoreCase(action)) {
-                handleDeletePermission(payload);
+                handleDeletePermission(normalizedPayload);
             } else if ("add-user-role".equalsIgnoreCase(action)) {
-                handleAddUserRole(payload);
+                handleAddUserRole(normalizedPayload);
             } else if ("remove-user-role".equalsIgnoreCase(action)) {
-                handleRemoveUserRole(payload);
+                handleRemoveUserRole(normalizedPayload);
             } else {
                 log.warn("未知的 webhook 操作類型: {}", action);
             }
@@ -89,42 +107,50 @@ public class WebhookController {
         }
     }
 
-    /**
+        /**
      * 處理新增角色
-     * 格式：{"action": "add-role", "roleName": "admin", "permissions": [...]}
+     * 從 Casdoor API 獲取該角色的完整權限信息
+     * 
+     * 格式：{"action": "add-role", "object": {"owner": "org", "name": "role_name"}}
      */
     private void handleAddRole(Map<String, Object> payload) {
-        String roleName = payload.getOrDefault("roleName", "").toString();
+        String organization = extractOrganization(payload);
+        String roleName = extractRoleName(payload);
         
-        @SuppressWarnings("unchecked")
-        java.util.List<Map<String, String>> permissions = 
-            (java.util.List<Map<String, String>>) payload.get("permissions");
-
-        if (roleName.isEmpty()) {
-            log.warn("roleName 為空，無法新增角色");
+        if (organization.isEmpty() || roleName.isEmpty()) {
+            log.warn("organization 或 roleName 為空，無法新增角色");
             return;
         }
 
-        log.info("新增角色: {}", roleName);
+        log.info("新增角色: {}/{}", organization, roleName);
+
+        // 從 Casdoor API 獲取完整的角色信息（包含權限）
+        CasdoorApiClient.CasdoorRole casdoorRole = casdoorApiClient.getRoleWithPermissions(organization, roleName);
+        
+        if (casdoorRole == null || casdoorRole.getPermissions() == null || casdoorRole.getPermissions().isEmpty()) {
+            log.warn("無法從 Casdoor 獲取角色 {}/{} 的權限信息", organization, roleName);
+            return;
+        }
+
+        log.info("成功從 Casdoor 獲取角色 {}/{} 的 {} 個權限", 
+                organization, roleName, casdoorRole.getPermissions().size());
 
         // 為新角色添加所有權限
-        if (permissions != null && !permissions.isEmpty()) {
-            for (Map<String, String> permission : permissions) {
-                String resource = permission.get("resource");
-                String action = permission.get("action");
-                
-                if (resource != null && action != null) {
-                    boolean added = enforcer.addPolicy(roleName, resource, action);
-                    if (added) {
-                        log.info("角色 {} 已添加權限: {} {}", roleName, action, resource);
-                    } else {
-                        log.warn("角色 {} 權限已存在或添加失敗: {} {}", roleName, action, resource);
-                    }
+        for (CasdoorApiClient.CasdoorPermission permission : casdoorRole.getPermissions()) {
+            String resource = permission.getResource();
+            String action = permission.getAction();
+            
+            if (resource != null && !resource.isEmpty() && action != null && !action.isEmpty()) {
+                boolean added = enforcer.addPolicy(roleName, resource, action);
+                if (added) {
+                    log.info("角色 {} 已添加權限: {} {}", roleName, action, resource);
+                } else {
+                    log.warn("角色 {} 權限已存在或添加失敗: {} {}", roleName, action, resource);
                 }
             }
         }
 
-        // 保存變更（如果使用文件適配器）
+        // 保存變更
         try {
             enforcer.savePolicy();
             log.info("Casbin 權限策略已保存");
@@ -135,37 +161,45 @@ public class WebhookController {
 
     /**
      * 處理更新角色
-     * 格式：{"action": "update-role", "roleName": "admin", "permissions": [...]}
+     * 從 Casdoor API 獲取該角色的完整權限信息
+     * 
+     * 格式：{"action": "update-role", "object": {"owner": "org", "name": "role_name"}}
      */
     private void handleUpdateRole(Map<String, Object> payload) {
-        String roleName = payload.getOrDefault("roleName", "").toString();
+        String organization = extractOrganization(payload);
+        String roleName = extractRoleName(payload);
         
-        @SuppressWarnings("unchecked")
-        java.util.List<Map<String, String>> permissions = 
-            (java.util.List<Map<String, String>>) payload.get("permissions");
-
-        if (roleName.isEmpty()) {
-            log.warn("roleName 為空，無法更新角色");
+        if (organization.isEmpty() || roleName.isEmpty()) {
+            log.warn("organization 或 roleName 為空，無法更新角色");
             return;
         }
 
-        log.info("更新角色: {}", roleName);
+        log.info("更新角色: {}/{}", organization, roleName);
+
+        // 從 Casdoor API 獲取完整的角色信息（包含權限）
+        CasdoorApiClient.CasdoorRole casdoorRole = casdoorApiClient.getRoleWithPermissions(organization, roleName);
+        
+        if (casdoorRole == null || casdoorRole.getPermissions() == null || casdoorRole.getPermissions().isEmpty()) {
+            log.warn("無法從 Casdoor 獲取角色 {}/{} 的權限信息", organization, roleName);
+            return;
+        }
+
+        log.info("成功從 Casdoor 獲取角色 {}/{} 的 {} 個權限", 
+                organization, roleName, casdoorRole.getPermissions().size());
 
         // 先移除該角色的所有現有權限
         enforcer.removeFilteredPolicy(0, roleName);
         log.info("已清空角色 {} 的現有權限", roleName);
 
         // 添加新的權限
-        if (permissions != null && !permissions.isEmpty()) {
-            for (Map<String, String> permission : permissions) {
-                String resource = permission.get("resource");
-                String action = permission.get("action");
-                
-                if (resource != null && action != null) {
-                    boolean added = enforcer.addPolicy(roleName, resource, action);
-                    if (added) {
-                        log.info("角色 {} 已添加新權限: {} {}", roleName, action, resource);
-                    }
+        for (CasdoorApiClient.CasdoorPermission permission : casdoorRole.getPermissions()) {
+            String resource = permission.getResource();
+            String action = permission.getAction();
+            
+            if (resource != null && !resource.isEmpty() && action != null && !action.isEmpty()) {
+                boolean added = enforcer.addPolicy(roleName, resource, action);
+                if (added) {
+                    log.info("角色 {} 已添加新權限: {} {}", roleName, action, resource);
                 }
             }
         }
@@ -184,7 +218,7 @@ public class WebhookController {
      * 格式：{"action": "delete-role", "roleName": "admin"}
      */
     private void handleDeleteRole(Map<String, Object> payload) {
-        String roleName = payload.getOrDefault("roleName", "").toString();
+        String roleName = extractRoleName(payload);
 
         if (roleName.isEmpty()) {
             log.warn("roleName 為空，無法刪除角色");
@@ -215,9 +249,9 @@ public class WebhookController {
      * 格式：{"action": "add-permission", "roleName": "admin", "resource": "/api/users", "method": "GET"}
      */
     private void handleAddPermission(Map<String, Object> payload) {
-        String roleName = payload.getOrDefault("roleName", "").toString();
-        String resource = payload.getOrDefault("resource", "").toString();
-        String method = payload.getOrDefault("method", "GET").toString();
+        String roleName = extractRoleName(payload);
+        String resource = getString(payload, "resource");
+        String method = getStringOrDefault(payload, "method", "GET");
 
         if (roleName.isEmpty() || resource.isEmpty()) {
             log.warn("角色或資源為空，無法新增權限");
@@ -245,9 +279,9 @@ public class WebhookController {
      * 格式：{"action": "delete-permission", "roleName": "admin", "resource": "/api/users", "method": "GET"}
      */
     private void handleDeletePermission(Map<String, Object> payload) {
-        String roleName = payload.getOrDefault("roleName", "").toString();
-        String resource = payload.getOrDefault("resource", "").toString();
-        String method = payload.getOrDefault("method", "GET").toString();
+        String roleName = extractRoleName(payload);
+        String resource = getString(payload, "resource");
+        String method = getStringOrDefault(payload, "method", "GET");
 
         if (roleName.isEmpty() || resource.isEmpty()) {
             log.warn("角色或資源為空，無法刪除權限");
@@ -275,8 +309,8 @@ public class WebhookController {
      * 格式：{"action": "add-user-role", "userId": "alice", "roleName": "admin"}
      */
     private void handleAddUserRole(Map<String, Object> payload) {
-        String userId = payload.getOrDefault("userId", "").toString();
-        String roleName = payload.getOrDefault("roleName", "").toString();
+        String userId = getString(payload, "userId");
+        String roleName = extractRoleName(payload);
 
         if (userId.isEmpty() || roleName.isEmpty()) {
             log.warn("使用者或角色為空，無法新增角色映射");
@@ -304,8 +338,8 @@ public class WebhookController {
      * 格式：{"action": "remove-user-role", "userId": "alice", "roleName": "admin"}
      */
     private void handleRemoveUserRole(Map<String, Object> payload) {
-        String userId = payload.getOrDefault("userId", "").toString();
-        String roleName = payload.getOrDefault("roleName", "").toString();
+        String userId = getString(payload, "userId");
+        String roleName = extractRoleName(payload);
 
         if (userId.isEmpty() || roleName.isEmpty()) {
             log.warn("使用者或角色為空，無法移除角色映射");
@@ -325,6 +359,133 @@ public class WebhookController {
             enforcer.savePolicy();
         } catch (Exception e) {
             log.warn("保存權限策略失敗: {}", e.getMessage());
+        }
+    }
+
+        // ==================== 輔助方法 ====================
+
+    /**
+     * 標準化 payload - 確保所有資料都被正確解析
+     */
+    private Map<String, Object> normalizePayload(Map<String, Object> payload) {
+        return GSON.fromJson(GSON.toJson(payload), MAP_TYPE);
+    }
+
+    /**
+     * 提取組織名稱（owner）
+     */
+    private String extractOrganization(Map<String, Object> payload) {
+        Map<String, Object> objectMap = toMap(payload.get("object"));
+        if (objectMap.isEmpty()) {
+            log.warn("payload 缺少 object 節點或格式不符: {}", payload.keySet());
+            return "";
+        }
+
+        Object owner = objectMap.get("owner");
+        if (owner instanceof String ownerValue) {
+            return ownerValue.trim();
+        }
+
+        log.warn("object 節點缺少 owner 欄位或型別非字串: {}", objectMap.keySet());
+        return "";
+    }
+
+    /**
+     * 提取角色名稱（name）
+     */
+    private String extractRoleName(Map<String, Object> payload) {
+        Map<String, Object> objectMap = toMap(payload.get("object"));
+        if (objectMap.isEmpty()) {
+            log.warn("payload 缺少 object 節點或格式不符: {}", payload.keySet());
+            return "";
+        }
+
+        Object name = objectMap.get("name");
+        if (name instanceof String nameValue) {
+            return nameValue.trim();
+        }
+
+        log.warn("object 節點缺少 name 欄位或型別非字串: {}", objectMap.keySet());
+        return "";
+    }
+
+    /**
+     * 從 map 中獲取字符串值
+     */
+    private String getString(Map<String, Object> source, String key) {
+        Object value = source.get(key);
+        return asTrimmedString(value);
+    }
+
+    /**
+     * 從 map 中獲取字符串值，如果不存在則返回預設值
+     */
+    private String getStringOrDefault(Map<String, Object> source, String key, String defaultValue) {
+        String value = getString(source, key);
+        return value.isEmpty() ? defaultValue : value;
+    }
+
+    /**
+     * 將任何值轉換為 trim 後的字符串
+     */
+    private String asTrimmedString(Object value) {
+        if (value instanceof String stringValue) {
+            return stringValue.trim();
+        }
+        if (value == null) {
+            return "";
+        }
+        return value.toString().trim();
+    }
+
+    /**
+     * 將對象轉換為 Map<String, Object>
+     */
+    private Map<String, Object> toMap(Object source) {
+        if (source == null) {
+            return Map.of();
+        }
+        if (source instanceof Map<?, ?> map) {
+            Map<String, Object> normalized = new java.util.LinkedHashMap<>();
+            map.forEach((key, value) -> {
+                if (key != null) {
+                    normalized.put(key.toString(), value);
+                }
+            });
+            return normalized;
+        }
+        try {
+            Map<String, Object> converted = GSON.fromJson((String) source, MAP_TYPE);
+            return converted != null ? converted : Map.of();
+        } catch (Exception e) {
+            log.warn("無法轉換為 Map: {}", source, e);
+            return Map.of();
+        }
+    }
+
+    /**
+     * 將對象轉換為 List<Map<String, Object>>
+     */
+    private List<Map<String, Object>> toListOfMap(Object source) {
+        if (source == null) {
+            return List.of();
+        }
+        if (source instanceof List<?> list) {
+            List<Map<String, Object>> result = new ArrayList<>(list.size());
+            for (Object item : list) {
+                Map<String, Object> map = toMap(item);
+                if (!map.isEmpty()) {
+                    result.add(map);
+                }
+            }
+            return result;
+        }
+        try {
+            List<Map<String, Object>> converted = GSON.fromJson(GSON.toJson(source), LIST_OF_MAP_TYPE);
+            return converted != null ? converted : List.of();
+        } catch (Exception e) {
+            log.warn("無法轉換為 List<Map>: {}", source, e);
+            return List.of();
         }
     }
 }
